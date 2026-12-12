@@ -1,8 +1,11 @@
 name: LLM review
 
 # The local LLM reviewer (biwbass/llm-reviewer): one review per push, from the
-# homelab GPU model, posted by the llm-review-biwbass App. Comment-only until
-# `verdicts: true` is set below. Repo-specific notes for it go in
+# homelab GPU model, posted by the llm-review-biwbass App. With `verdicts:
+# true` below, it may approve or request changes, and it posts an "LLM review"
+# check that fails only on a change request. To make that check gate merges,
+# require it in the repo's ruleset (see biwbass/llm-reviewer's README,
+# "Requiring the review"). Repo-specific notes for it go in
 # .github/llm-review.md.
 
 on:
@@ -12,10 +15,10 @@ on:
 jobs:
   review:
     uses: biwbass/llm-reviewer/.github/workflows/review.yml@main
-    # Uncomment to let the review approve or request changes, not just
-    # comment.
-    # with:
-    #   verdicts: true
+    # Lets the review approve or request changes, not just comment. Remove
+    # for comment-only reviews.
+    with:
+      verdicts: true
     permissions:
       contents: read
       pull-requests: write
