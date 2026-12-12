@@ -1,0 +1,6 @@
+{
+  "name": "LLM review",
+  "description": "Review each pull request with the homelab GPU model, posted by the llm-review-biwbass App. Comment-only until verdicts are turned on.",
+  "iconName": "llm-review",
+  "categories": ["Automation"]
+}
