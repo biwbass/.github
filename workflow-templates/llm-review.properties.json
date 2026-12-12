@@ -1,6 +1,8 @@
 {
   "name": "LLM review",
-  "description": "Review each pull request with the homelab GPU model, posted by the llm-review-biwbass App. Comment-only until verdicts are turned on.",
+  "description": "Review each pull request with the homelab GPU model, posted by the llm-review-biwbass App. It may approve or request changes, and posts an \"LLM review\" check a ruleset can require.",
   "iconName": "llm-review",
-  "categories": ["Automation"]
+  "categories": [
+    "Automation"
+  ]
 }

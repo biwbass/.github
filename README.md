@@ -9,7 +9,8 @@ under Actions → New workflow → *By biwbass*.
 
 - **LLM review** (`llm-review.yml`): the local LLM reviewer
   ([biwbass/llm-reviewer](https://github.com/biwbass/llm-reviewer)) on every
-  PR. Comment-only until `verdicts: true` is set in the added file. Keep it
+  PR, with verdicts on: it may approve or request changes, and it posts an
+  `LLM review` check that a repo's ruleset can require. Keep it
   in step with
   [dev-template](https://github.com/biwbass/dev-template)'s copy, the template
   for new development repos.
