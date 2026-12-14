@@ -1,0 +1,162 @@
+# The reusable deploy-bump workflow: after an image build, opens a PR in the
+# deploy repo that points a workload's manifest at the new image tag. A repo
+# opts in from its CI's release job:
+#
+#   release:
+#     needs: image
+#     if: needs.image.result == 'success' && vars.BUMP_APP_CLIENT_ID != ''
+#     uses: biwbass/.github/.github/workflows/release.yml@<sha> # v1.0.0
+#     with:
+#       image-name: homesite
+#       image-tag: ${{ needs.image.outputs.tag }}
+#       deploy-repo: biwbass/homelab-webapps
+#       manifest: apps/homesite/manifests/deployment.yaml
+#       client-id: ${{ vars.BUMP_APP_CLIENT_ID }}
+#     secrets:
+#       bump-app-private-key: ${{ secrets.BUMP_APP_PRIVATE_KEY }}
+#
+# The bump App (bump-app-biwbass) must be installed on the deploy repo with
+# contents+pull-requests write; the token it mints is scoped to that repo
+# alone and expires in an hour. Adapted from biwbass/homesite's ci.yml, where
+# the same job has been opening homesite deploy PRs.
+name: release
+
+on:
+  workflow_call:
+    inputs:
+      image-name:
+        description: Image name, e.g. homesite. Names the bump branch and PR.
+        type: string
+        required: true
+      image-tag:
+        description: The tag just built and pushed, e.g. a commit SHA.
+        type: string
+        required: true
+      deploy-repo:
+        description: owner/repo holding the deploy manifests.
+        type: string
+        required: true
+      manifest:
+        description: Path of the workload manifest inside deploy-repo.
+        type: string
+        required: true
+      registry:
+        description: Registry the image lives in.
+        type: string
+        default: registry.jordanthomas.site
+      client-id:
+        description: >-
+          Client ID of the bump App (the "Iv23..." string on the App's
+          settings page, not the numeric App ID).
+        type: string
+        required: true
+    secrets:
+      bump-app-private-key:
+        description: Private key of the bump App.
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: biwbass
+    env:
+      DEPLOY_REPO: ${{ inputs.deploy-repo }}
+      MANIFEST: ${{ inputs.manifest }}
+      REGISTRY: ${{ inputs.registry }}
+      IMAGE_NAME: ${{ inputs.image-name }}
+      IMAGE_TAG: ${{ inputs.image-tag }}
+    steps:
+      - name: Split the deploy repo
+        id: deploy
+        run: |
+          echo "owner=${DEPLOY_REPO%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${DEPLOY_REPO##*/}" >> "$GITHUB_OUTPUT"
+
+      # A GitHub App installation token: scoped to the deploy repo, an hour
+      # long, and unlike GITHUB_TOKEN it can push there and open its PRs.
+      - name: Mint an installation token
+        id: app-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ inputs.client-id }}
+          private-key: ${{ secrets.bump-app-private-key }}
+          owner: ${{ steps.deploy.outputs.owner }}
+          repositories: ${{ steps.deploy.outputs.name }}
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ env.DEPLOY_REPO }}
+          token: ${{ steps.app-token.outputs.token }}
+          path: infra
+
+      - name: Rewrite the image tag
+        id: bump
+        working-directory: infra
+        run: |
+          prefix="${REGISTRY}/${IMAGE_NAME}:"
+          if [ ! -f "$MANIFEST" ]; then
+            echo "::notice::$MANIFEST does not exist yet -- nothing to bump."
+            exit 0
+          fi
+          # Anchored on the full image prefix and required to match exactly
+          # once: rewriting the wrong line is worse than failing.
+          matches="$(grep -c "image: ${prefix}" "$MANIFEST" || true)"
+          if [ "$matches" != "1" ]; then
+            echo "::error::expected exactly one 'image: ${prefix}...' line in $MANIFEST, found $matches"
+            exit 1
+          fi
+          sed -i "s|image: ${prefix}.*|image: ${prefix}${IMAGE_TAG}|" "$MANIFEST"
+          if git diff --quiet; then
+            echo "::notice::$MANIFEST already points at ${IMAGE_TAG}"
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Push the bump branch
+        id: branch
+        if: steps.bump.outputs.changed
+        working-directory: infra
+        env:
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
+          # Named after the tag, so a re-run lands on the same branch. --force
+          # only ever overwrites an identical edit from an earlier run.
+          branch="bump/${IMAGE_NAME}-${IMAGE_TAG}"
+          git switch -c "$branch"
+          git commit -qam "Deploy ${IMAGE_NAME} ${IMAGE_TAG}"
+          git push -q --force origin "$branch"
+          echo "name=$branch" >> "$GITHUB_OUTPUT"
+
+      # github-script, because gh is not installed in the ARC runner image.
+      - name: Open the bump PR
+        if: steps.bump.outputs.changed
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          BRANCH: ${{ steps.branch.outputs.name }}
+        with:
+          github-token: ${{ steps.app-token.outputs.token }}
+          script: |
+            const [owner, repo] = process.env.DEPLOY_REPO.split("/");
+            const head = process.env.BRANCH;
+            const image = `${process.env.REGISTRY}/${process.env.IMAGE_NAME}:${process.env.IMAGE_TAG}`;
+            const open = await github.rest.pulls.list({ owner, repo, state: "open", head: `${owner}:${head}` });
+            let url = open.data[0]?.html_url;
+            if (!url) {
+              const created = await github.rest.pulls.create({
+                owner, repo, base: "main", head,
+                title: `Deploy ${process.env.IMAGE_NAME} ${process.env.IMAGE_TAG}`,
+                body: [
+                  `Image built from \`${context.repo.owner}/${context.repo.repo}@${context.sha}\`:`,
+                  "",
+                  `\`${image}\``,
+                  "",
+                  "Opened by that repo's ci workflow.",
+                ].join("\n"),
+              });
+              url = created.data.html_url;
+            }
+            core.notice(url);

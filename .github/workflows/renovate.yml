@@ -1,0 +1,126 @@
+# The reusable Renovate workflow. A repo opts in with a thin caller that
+# keeps the schedule/dispatch/push triggers (a reusable workflow cannot
+# schedule itself) and passes the App's client id:
+#
+#   jobs:
+#     renovate:
+#       uses: biwbass/.github/.github/workflows/renovate.yml@<sha> # v1.0.0
+#       with:
+#         client-id: ${{ vars.RENOVATE_APP_CLIENT_ID }}
+#       secrets:
+#         renovate-app-private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+#
+# Self-hosted Renovate: the official image, run on the org's ARC runners, so
+# no third-party service needs write access and the configuration stays in
+# each repo's git alongside what it updates. Adapted from
+# biwbass/homelab-infra, where the same pattern has been opening dependency
+# PRs since November.
+#
+# Authenticates as a GitHub App owned by the org, not a personal access
+# token. The App's installation token is minted per run and expires in an
+# hour, and nothing is tied to one person's account -- a PAT dies the day it
+# is rotated or the account it belongs to changes.
+#
+# It also has to be an App (or a PAT) rather than the built-in GITHUB_TOKEN:
+# GitHub suppresses workflow runs on PRs opened with GITHUB_TOKEN, so CI in
+# the calling repo would never run on a dependency bump, which is the one
+# place its opinion matters most. Tokens from a separate App do trigger
+# workflows.
+#
+# Requirements per calling repo: the renovate-biwbass App installed on the
+# repo (org settings -> installed GitHub Apps -> renovate-biwbass ->
+# Repository access), a secret or org secret named RENOVATE_APP_PRIVATE_KEY,
+# and a repo variable RENOVATE_APP_CLIENT_ID. The Client ID is the "Iv23..."
+# string on the App's settings page, NOT the numeric App ID shown beside it
+# -- the action deprecated app-id in favour of client-id, and the two are
+# easy to mix up.
+name: renovate
+
+on:
+  workflow_call:
+    inputs:
+      client-id:
+        description: >-
+          Client ID of the renovate-biwbass App (the "Iv23..." string on the
+          App's settings page, not the numeric App ID).
+        type: string
+        required: true
+      dry-run:
+        description: Run without opening or updating any PRs.
+        type: boolean
+        default: false
+      log-level:
+        description: Renovate log level -- info or debug.
+        type: string
+        default: info
+    secrets:
+      renovate-app-private-key:
+        description: Private key of the renovate-biwbass App.
+        required: true
+
+# One Renovate run per calling repo at a time: a config push or dispatch
+# during a scheduled run queues rather than races.
+concurrency:
+  group: renovate
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  renovate:
+    runs-on: biwbass
+    steps:
+      # No repository: checks out the calling repo -- the one whose
+      # renovate.json and workflow files hold the dependencies to scan.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Mint an installation token
+        id: app-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ inputs.client-id }}
+          private-key: ${{ secrets.renovate-app-private-key }}
+
+      # The gitAuthor email must carry the bot *user's* numeric id. It is not
+      # the installation id and not the App id, and nothing in the token action
+      # outputs it -- it has to be looked up. Getting this wrong fails silently
+      # and expensively: Renovate holds an App token, so it commits through the
+      # API and GitHub stamps the real bot identity on the commit. On the next
+      # run Renovate compares that against this gitAuthor, sees a mismatch,
+      # decides a human edited the branch, and refuses to open a PR -- the
+      # branch just sits there under "PR Edited (Blocked)" on the dashboard.
+      - name: Resolve the bot's user id
+        id: bot
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          github-token: ${{ steps.app-token.outputs.token }}
+          script: |
+            const slug = '${{ steps.app-token.outputs.app-slug }}';
+            const { data } = await github.rest.users.getByUsername({
+              username: `${slug}[bot]`,
+            });
+            core.setOutput('user-id', data.id);
+
+      - uses: renovatebot/github-action@acdd6bda8b035c99ce59d5675816af2aa65a1774 # v46.3.14
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+        env:
+          # Only the calling repo. Autodiscovery would otherwise sweep every
+          # repo the token can reach, which is not what a homelab wants.
+          RENOVATE_AUTODISCOVER: "false"
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_PLATFORM: github
+          # Attribute commits to the app's own bot identity rather than
+          # whichever human's token happened to be in scope.
+          RENOVATE_GIT_AUTHOR: >-
+            ${{ steps.app-token.outputs.app-slug }}[bot]
+            <${{ steps.bot.outputs.user-id }}+${{ steps.app-token.outputs.app-slug }}[bot]@users.noreply.github.com>
+          # github.event_name is the caller's trigger event. Only a caller's
+          # schedule run honours renovate.json's window; a config push or a
+          # manual dispatch is an explicit "run now" -- without this a run
+          # started mid-week exits having done nothing, which looks exactly
+          # like a broken setup.
+          RENOVATE_FORCE: ${{ github.event_name != 'schedule' && '{"schedule":null}' || '' }}
+          RENOVATE_DRY_RUN: ${{ inputs.dry-run && 'full' || '' }}
+          LOG_LEVEL: ${{ inputs.log-level || 'info' }}
