@@ -4,21 +4,23 @@
 #
 #   release:
 #     needs: image
-#     if: needs.image.result == 'success' && vars.BUMP_APP_CLIENT_ID != ''
-#     uses: biwbass/.github/.github/workflows/release.yml@<sha> # v1.0.0
+#     if: needs.image.result == 'success'
+#     uses: biwbass/.github/.github/workflows/release.yml@<sha> # v1.1.0
 #     with:
 #       image-name: homesite
 #       image-tag: ${{ needs.image.outputs.tag }}
 #       deploy-repo: biwbass/homelab-webapps
 #       manifest: apps/homesite/manifests/deployment.yaml
-#       client-id: ${{ vars.BUMP_APP_CLIENT_ID }}
 #     secrets:
+#       client-id: ${{ secrets.BUMP_APP_CLIENT_ID }}
 #       bump-app-private-key: ${{ secrets.BUMP_APP_PRIVATE_KEY }}
 #
 # The bump App (bump-app-biwbass) must be installed on the deploy repo with
 # contents+pull-requests write; the token it mints is scoped to that repo
-# alone and expires in an hour. Adapted from biwbass/homesite's ci.yml, where
-# the same job has been opening homesite deploy PRs.
+# alone and expires in an hour. Both BUMP_APP_CLIENT_ID and
+# BUMP_APP_PRIVATE_KEY are org secrets, so no per-repo setup is needed.
+# Adapted from biwbass/homesite's ci.yml, where the same job has been opening
+# homesite deploy PRs.
 name: release
 
 on:
@@ -44,13 +46,14 @@ on:
         description: Registry the image lives in.
         type: string
         default: registry.jordanthomas.site
+    secrets:
       client-id:
         description: >-
           Client ID of the bump App (the "Iv23..." string on the App's
-          settings page, not the numeric App ID).
-        type: string
+          settings page, not the numeric App ID). Passed as a secret rather
+          than an input because workflow `with:` cannot reference secrets; it
+          is an org secret, so callers pass ${{ secrets.BUMP_APP_CLIENT_ID }}.
         required: true
-    secrets:
       bump-app-private-key:
         description: Private key of the bump App.
         required: true
@@ -80,7 +83,7 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          client-id: ${{ inputs.client-id }}
+          client-id: ${{ secrets.client-id }}
           private-key: ${{ secrets.bump-app-private-key }}
           owner: ${{ steps.deploy.outputs.owner }}
           repositories: ${{ steps.deploy.outputs.name }}
