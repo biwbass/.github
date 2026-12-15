@@ -51,8 +51,8 @@ on:
         description: >-
           Client ID of the bump App (the "Iv23..." string on the App's
           settings page, not the numeric App ID). Passed as a secret rather
-          than an input because workflow `with:` cannot reference secrets; it
-          is an org secret, so callers pass ${{ secrets.BUMP_APP_CLIENT_ID }}.
+          than an input because a workflow with: block cannot reference the
+          secrets context; it is an org secret supplied by every caller.
         required: true
       bump-app-private-key:
         description: Private key of the bump App.
