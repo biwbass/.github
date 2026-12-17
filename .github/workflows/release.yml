@@ -12,13 +12,15 @@
 #       deploy-repo: biwbass/homelab-webapps
 #       manifest: apps/homesite/manifests/deployment.yaml
 #     secrets:
-#       client-id: ${{ secrets.BUMP_APP_CLIENT_ID }}
+#       client-id: ${{ vars.BUMP_APP_CLIENT_ID }}
 #       bump-app-private-key: ${{ secrets.BUMP_APP_PRIVATE_KEY }}
 #
 # The bump App (bump-app-biwbass) must be installed on the deploy repo with
 # contents+pull-requests write; the token it mints is scoped to that repo
-# alone and expires in an hour. Both BUMP_APP_CLIENT_ID and
-# BUMP_APP_PRIVATE_KEY are org secrets, so no per-repo setup is needed.
+# alone and expires in an hour. BUMP_APP_CLIENT_ID is an org variable and
+# BUMP_APP_PRIVATE_KEY an org secret, so no per-repo setup is needed. Pass
+# the client ID from vars, as above: secrets.BUMP_APP_CLIENT_ID does not
+# exist and arrives empty.
 # Adapted from biwbass/homesite's ci.yml, where the same job has been opening
 # homesite deploy PRs.
 name: release
@@ -50,9 +52,9 @@ on:
       client-id:
         description: >-
           Client ID of the bump App (the "Iv23..." string on the App's
-          settings page, not the numeric App ID). Passed as a secret rather
-          than an input because a workflow with: block cannot reference the
-          secrets context; it is an org secret supplied by every caller.
+          settings page, not the numeric App ID). It is an org variable:
+          callers pass vars.BUMP_APP_CLIENT_ID here. It is declared under
+          secrets only so existing callers keep working.
         required: true
       bump-app-private-key:
         description: Private key of the bump App.
